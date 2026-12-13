@@ -53,7 +53,24 @@ fn write_icon() {
     chunk(&mut png, b"IHDR", &ihdr);
     chunk(&mut png, b"IDAT", &zlib);
     chunk(&mut png, b"IEND", &[]);
-    let _ = std::fs::write(path, png);
+    let _ = std::fs::write(&path, &png);
+    // Windows resource compilation (tauri-build) also requires
+    // icons/icon.ico. An ICO may embed a PNG directly (Vista+), so wrap
+    // the same 32x32 PNG: ICONDIR + one ICONDIRENTRY + PNG payload.
+    let ico_path = dir.join("icon.ico");
+    if !ico_path.exists() {
+        let mut ico = Vec::new();
+        ico.extend_from_slice(&[0, 0, 1, 0, 1, 0]); // reserved, type=icon, count=1
+        ico.push(w as u8);
+        ico.push(h as u8);
+        ico.extend_from_slice(&[0, 0]); // palette colours, reserved
+        ico.extend_from_slice(&1u16.to_le_bytes()); // colour planes
+        ico.extend_from_slice(&32u16.to_le_bytes()); // bits per pixel
+        ico.extend_from_slice(&(png.len() as u32).to_le_bytes());
+        ico.extend_from_slice(&22u32.to_le_bytes()); // payload offset
+        ico.extend_from_slice(&png);
+        let _ = std::fs::write(ico_path, ico);
+    }
 }
 fn main() {
     write_icon();

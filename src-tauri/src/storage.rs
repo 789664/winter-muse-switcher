@@ -1,3 +1,9 @@
+//! Account list persistence.
+//!
+//! The storage file holds ONLY uuid, display name and quota cache —
+//! no credentials, no cookies, no tokens. Login state lives solely in
+//! the OS-protected webview data store. Writes are atomic (tmp + rename,
+//! mode 0600 on Unix).
 // Account list storage. No credentials, no cookies, no tokens (DESIGN 5.1).
 // UUID path-traversal guard: Karina audit P0 2026-12-13.
 use serde::{Deserialize, Serialize};

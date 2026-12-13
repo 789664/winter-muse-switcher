@@ -1,3 +1,8 @@
+// Sidebar UI: account list, quota display, add/switch/refresh/delete.
+//
+// All server- or user-supplied strings (display name, quota label) are
+// untrusted input rendered via textContent only — never innerHTML.
+// This window holds IPC commands, so an XSS here would reach them.
 import { invoke } from "@tauri-apps/api/core";
 interface Quota { percent_used: number|null; resets_at: number|null; tier: string|null; label: string|null }
 interface Account { id: string; name: string; quota: Quota|null; quota_at: number|null }

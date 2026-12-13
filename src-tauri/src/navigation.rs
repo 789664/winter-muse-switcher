@@ -1,3 +1,9 @@
+//! Navigation policy for account webviews.
+//!
+//! Enumerated https hosts only, no wildcards: a wildcard like *.meta.ai
+//! would let any compromised or lookalike subdomain into a window that
+//! holds a logged-in session. Hosts beyond muse.ai exist only because
+//! the login flows need them; trim after real-device verification.
 // Navigation allowlist, enumerated hosts only, no wildcards (Karina P1).
 use url::Url;
 
@@ -35,5 +41,8 @@ mod tests {
     fn external_schemes() {
         assert!(external_ok(&Url::parse("https://example.com").unwrap()));
         assert!(!external_ok(&Url::parse("file:///etc/passwd").unwrap()));
+        // "&" in query is a legitimate URL; safety comes from never passing
+        // it through a shell (Windows uses ShellExecuteW via open crate).
+        assert!(external_ok(&Url::parse("https://example.com/?a=1&b=2").unwrap()));
     }
 }

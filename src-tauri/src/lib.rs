@@ -1,3 +1,18 @@
+//! winter-muse-switcher — Tauri command layer.
+//!
+//! Scope is deliberately tiny: switch accounts, show quota. There is no
+//! auto-approve, no message sending, no credential sync, no proxy support;
+//! adding any of those changes the threat model (see DESIGN.md).
+//!
+//! Security invariants enforced here:
+//! - one live account webview at a time, each bound to its own data store
+//!   (macOS WKWebsiteDataStore / Windows WebView2 user-data folder);
+//! - popups are denied because v1 cannot bind them to the account store —
+//!   falling back to a shared default store would break isolation;
+//! - quota cookies are filtered to the muse.ai domain, Secure only,
+//!   before they ever reach the quota module;
+//! - account mutations are clone -> save -> swap, so memory never
+//!   diverges from disk on save failure.
 mod navigation;
 mod quota;
 mod storage;
@@ -29,9 +44,13 @@ fn add_account(app: AppHandle, state: State<AppState>, name: String) -> Result<A
         quota: None,
         quota_at: None,
     };
+    // Clone -> save -> swap: memory never diverges from disk on save
+    // failure (Karina review 2026-12-13).
     let mut accounts = state.accounts.lock().unwrap();
-    accounts.push(account.clone());
-    storage::save(&data_dir(&app)?, &accounts)?;
+    let mut next = accounts.clone();
+    next.push(account.clone());
+    storage::save(&data_dir(&app)?, &next)?;
+    *accounts = next;
     Ok(account)
 }
 
@@ -39,9 +58,12 @@ fn add_account(app: AppHandle, state: State<AppState>, name: String) -> Result<A
 fn rename_account(app: AppHandle, state: State<AppState>, id: Uuid, name: String) -> Result<(), String> {
     let name = storage::validate_name(&name)?;
     let mut accounts = state.accounts.lock().unwrap();
-    let a = accounts.iter_mut().find(|a| a.id == id).ok_or("no such account")?;
+    let mut next = accounts.clone();
+    let a = next.iter_mut().find(|a| a.id == id).ok_or("no such account")?;
     a.name = name;
-    storage::save(&data_dir(&app)?, &accounts)
+    storage::save(&data_dir(&app)?, &next)?;
+    *accounts = next;
+    Ok(())
 }
 
 #[tauri::command]
@@ -49,12 +71,26 @@ fn remove_account(app: AppHandle, state: State<AppState>, id: Uuid) -> Result<()
     if let Some(w) = app.get_webview_window(&format!("account-{id}")) {
         let _ = w.close();
     }
-    storage::delete_profile(&data_dir(&app)?, id)?;
-    // macOS WKWebsiteDataStore removal is async via platform API; data_store
-    // identifier reuse is prevented by fresh UUIDs. Verified on real device.
-    let mut accounts = state.accounts.lock().unwrap();
-    accounts.retain(|a| a.id != id);
-    storage::save(&data_dir(&app)?, &accounts)
+    // Clone -> save -> swap before touching profile data, so a save failure
+    // leaves memory, disk and profile consistent (Karina review).
+    let dir = data_dir(&app)?;
+    {
+        let mut accounts = state.accounts.lock().unwrap();
+        if !accounts.iter().any(|a| a.id == id) { return Err("no such account".into()); }
+        let mut next = accounts.clone();
+        next.retain(|a| a.id != id);
+        storage::save(&dir, &next)?;
+        *accounts = next;
+    }
+    if *state.current.lock().unwrap() == Some(id) {
+        *state.current.lock().unwrap() = None;
+    }
+    // NOT verified on real device (Karina 必修4): macOS WKWebsiteDataStore
+    // removal is not implemented yet, so on macOS the web data store may
+    // remain after removal; fresh UUIDs prevent identifier reuse, but do
+    // not claim data is fully deleted until the real-device checklist runs.
+    storage::delete_profile(&dir, id)
+        .map_err(|e| format!("account removed but profile cleanup failed: {e}"))
 }
 
 #[tauri::command]
@@ -110,11 +146,14 @@ async fn refresh_quota(app: AppHandle, state: State<'_, AppState>, id: Uuid) -> 
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let mut accounts = state.accounts.lock().unwrap();
-    if let Some(a) = accounts.iter_mut().find(|a| a.id == id) {
+    let mut next = accounts.clone();
+    if let Some(a) = next.iter_mut().find(|a| a.id == id) {
         a.quota = Some(q);
         a.quota_at = Some(now);
     }
-    storage::save(&data_dir(&app)?, &accounts)
+    storage::save(&data_dir(&app)?, &next)?;
+    *accounts = next;
+    Ok(())
 }
 
 #[tauri::command]
@@ -123,12 +162,19 @@ fn open_external(url: String) -> Result<(), String> {
     if !navigation::external_ok(&parsed) {
         return Err("only http/https links open externally".into());
     }
+    // Windows: open crate (ShellExecuteW), never cmd /C start, so "&" and
+    // other shell metacharacters in the URL cannot inject commands
+    // (Karina 必修3). macOS/Linux pass the URL as a single argument.
+    #[cfg(target_os = "windows")]
+    {
+        open::that(parsed.as_str()).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
     #[cfg(target_os = "macos")]
     let mut cmd = { let mut c = std::process::Command::new("open"); c.arg(parsed.as_str()); c };
-    #[cfg(target_os = "windows")]
-    let mut cmd = { let mut c = std::process::Command::new("cmd"); c.args(["/C", "start", "", parsed.as_str()]); c };
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let mut cmd = { let mut c = std::process::Command::new("xdg-open"); c.arg(parsed.as_str()); c };
+    #[cfg(not(target_os = "windows"))]
     cmd.spawn().map_err(|e| e.to_string())?;
     Ok(())
 }

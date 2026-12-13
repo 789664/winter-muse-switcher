@@ -1,0 +1,6 @@
+winter-muse-switcher
+Quota-reading protocol subset derived from ldjx7/multi-agent-account-manager
+v0.7.0 (commit cd2d411), Apache License 2.0. Extracted and modified 2026-12-13:
+removed Noise/protobuf/auto-approve/computer-use/A2A/sync/proxy features;
+added cookie boundary, UUID path-traversal guard, XSS-safe rendering,
+navigation allowlist, popup deny. See DESIGN.md.

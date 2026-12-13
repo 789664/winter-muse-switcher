@@ -1,0 +1,3 @@
+{"$schema":"../gen/schemas/desktop-schema.json","identifier":"default",
+"description":"manager window only; account webviews get no IPC",
+"windows":["main"],"permissions":["core:default"]}

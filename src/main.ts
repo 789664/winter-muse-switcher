@@ -1,0 +1,26 @@
+import { invoke } from "@tauri-apps/api/core";
+interface Quota { percent_used: number|null; resets_at: number|null; tier: string|null; label: string|null }
+interface Account { id: string; name: string; quota: Quota|null; quota_at: number|null }
+const list = document.getElementById("list")!;
+const msg = document.getElementById("msg")!;
+function el(tag: string, text: string): HTMLElement { const e = document.createElement(tag); e.textContent = text; return e; }
+async function render(): Promise<void> {
+  const accounts = await invoke<Account[]>("list_accounts");
+  list.replaceChildren();
+  for (const a of accounts) {
+    const row = document.createElement("div");
+    row.append(el("strong", a.name));
+    // label/name are untrusted: textContent only, never innerHTML (Karina P0)
+    row.append(el("span", a.quota?.label ?? (a.quota?.percent_used != null ? ` 已用 ${a.quota.percent_used}%` : " 額度 —")));
+    const open = el("button", "開啟"); open.onclick = () => invoke("switch_account", { id: a.id }).catch(showErr);
+    const refresh = el("button", "刷新額度"); refresh.onclick = async () => { await invoke("refresh_quota", { id: a.id }).catch(showErr); render(); };
+    const del = el("button", "刪除"); del.onclick = async () => { await invoke("remove_account", { id: a.id }).catch(showErr); render(); };
+    row.append(open, refresh, del); list.append(row);
+  }
+}
+function showErr(e: unknown): void { msg.textContent = String(e); }
+document.getElementById("add")!.onclick = async () => {
+  const input = document.getElementById("name") as HTMLInputElement;
+  await invoke("add_account", { name: input.value }).catch(showErr); input.value = ""; render();
+};
+render();

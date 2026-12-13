@@ -135,7 +135,12 @@ CI 在每次 push 跑 Windows/macOS/Ubuntu 建置與 audit，狀態見上方徽�
   刪除帳號後資料區可能殘留；新帳號用新 UUID 不會重用識別碼，
   但在實機確認前不宣稱資料已完全刪除。
 - **未簽章**：CI 產物沒有程式碼簽章，Windows SmartScreen / macOS
-  Gatekeeper 會警告；請自行從原始碼建置或評估風險。
+  Gatekeeper 會警告；請自行從原始碼建置或評估風險。若使用 CI
+  artifact，請先核對 SHA-256：下載後在本機算雜湊
+  （Windows `Get-FileHash <檔案>`、macOS/Linux `shasum -a 256 <檔案>`），
+  與該次 Actions run 頁面 artifact 顯示的 digest 比對一致再執行；
+  雜湊只能證明檔案與 CI 產物相同，不能證明產物本身安全，
+  重要帳號仍勿登入。
 - **Linux**：可建置，但帳號隔離走 data directory，實機行為未驗證。
 
 ## 授權與致謝 / License & credits

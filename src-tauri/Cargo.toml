@@ -19,3 +19,6 @@ uuid = { version = "1", features = ["v4", "serde"] }
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+
+[target.'cfg(windows)'.dependencies]
+open = "5"

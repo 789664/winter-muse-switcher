@@ -175,8 +175,10 @@ fn open_external(url: String) -> Result<(), String> {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let mut cmd = { let mut c = std::process::Command::new("xdg-open"); c.arg(parsed.as_str()); c };
     #[cfg(not(target_os = "windows"))]
-    cmd.spawn().map_err(|e| e.to_string())?;
-    Ok(())
+    {
+        cmd.spawn().map_err(|e| e.to_string())?;
+        Ok(())
+    }
 }
 
 pub fn run() {

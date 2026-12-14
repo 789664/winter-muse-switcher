@@ -10,7 +10,9 @@ const list = document.getElementById("list")!;
 const msg = document.getElementById("msg")!;
 function el(tag: string, text: string): HTMLElement { const e = document.createElement(tag); e.textContent = text; return e; }
 async function render(): Promise<void> {
-  const accounts = await invoke<Account[]>("list_accounts");
+  // list_accounts rejects when storage.json is corrupt: surface the
+  // error instead of showing a silently emptied list (must-fix 3).
+  const accounts = await invoke<Account[]>("list_accounts").catch((e) => { showErr(e); return [] as Account[]; });
   list.replaceChildren();
   for (const a of accounts) {
     const row = document.createElement("div");
@@ -19,7 +21,13 @@ async function render(): Promise<void> {
     row.append(el("span", a.quota?.label ?? (a.quota?.percent_used != null ? ` 已用 ${a.quota.percent_used}%` : " 額度 —")));
     const open = el("button", "開啟"); open.onclick = () => invoke("switch_account", { id: a.id }).catch(showErr);
     const refresh = el("button", "刷新額度"); refresh.onclick = async () => { await invoke("refresh_quota", { id: a.id }).catch(showErr); render(); };
-    const del = el("button", "刪除"); del.onclick = async () => { await invoke("remove_account", { id: a.id }).catch(showErr); render(); };
+    const del = el("button", "刪除"); del.onclick = async () => {
+      // Deletion permanently removes the account's login data store:
+      // explicit confirmation naming the account (must-fix 1). The
+      // backend also refuses unconfirmed deletions.
+      if (!window.confirm(`確定刪除帳號「${a.name}」？其登入資料區會被永久刪除，無法復原。`)) return;
+      await invoke("remove_account", { id: a.id, confirmed: true }).catch(showErr); render();
+    };
     row.append(open, refresh, del); list.append(row);
   }
 }

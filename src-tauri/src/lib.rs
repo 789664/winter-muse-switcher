@@ -25,6 +25,52 @@ use uuid::Uuid;
 struct AppState {
     accounts: Mutex<Vec<Account>>,
     current: Mutex<Option<Uuid>>,
+    /// Set when storage.json existed but could not be loaded. While set,
+    /// every mutation is refused so a save can never overwrite the
+    /// corrupt file and silently wipe the account list (must-fix 3).
+    load_error: Mutex<Option<String>>,
+}
+
+fn ensure_writable(state: &State<AppState>) -> Result<(), String> {
+    match &*state.load_error.lock().unwrap() {
+        Some(e) => Err(format!(
+            "account storage failed to load; refusing to modify it. {e}"
+        )),
+        None => Ok(()),
+    }
+}
+
+/// macOS data-store isolation (WKWebsiteDataStore identifier) requires
+/// macOS 14+. Below that, Tauri/WebKit cannot bind a webview to a
+/// per-account store and would silently fall back to a shared store,
+/// breaking isolation — so switching is blocked with an explicit error
+/// instead of degrading silently (Maomao audit 2026-12-14, must-fix 2).
+fn macos_version_supported(version: &str) -> bool {
+    version
+        .trim()
+        .split('.')
+        .next()
+        .and_then(|major| major.parse::<u32>().ok())
+        .map(|major| major >= 14)
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "macos")]
+fn ensure_isolation_supported() -> Result<(), String> {
+    let out = std::process::Command::new("sw_vers")
+        .arg("-productVersion")
+        .output()
+        .map_err(|e| format!("cannot determine macOS version; refusing to open account: {e}"))?;
+    let version = String::from_utf8_lossy(&out.stdout);
+    if macos_version_supported(&version) {
+        Ok(())
+    } else {
+        Err(format!(
+            "macOS {} cannot isolate per-account data stores (requires macOS 14+); \
+             refusing to open the account rather than sharing a data store",
+            version.trim()
+        ))
+    }
 }
 
 fn data_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
@@ -32,12 +78,14 @@ fn data_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
 }
 
 #[tauri::command]
-fn list_accounts(state: State<AppState>) -> Vec<Account> {
-    state.accounts.lock().unwrap().clone()
+fn list_accounts(state: State<AppState>) -> Result<Vec<Account>, String> {
+    ensure_writable(&state)?;
+    Ok(state.accounts.lock().unwrap().clone())
 }
 
 #[tauri::command]
 fn add_account(app: AppHandle, state: State<AppState>, name: String) -> Result<Account, String> {
+    ensure_writable(&state)?;
     let account = Account {
         id: Uuid::new_v4(),
         name: storage::validate_name(&name)?,
@@ -56,6 +104,7 @@ fn add_account(app: AppHandle, state: State<AppState>, name: String) -> Result<A
 
 #[tauri::command]
 fn rename_account(app: AppHandle, state: State<AppState>, id: Uuid, name: String) -> Result<(), String> {
+    ensure_writable(&state)?;
     let name = storage::validate_name(&name)?;
     let mut accounts = state.accounts.lock().unwrap();
     let mut next = accounts.clone();
@@ -67,7 +116,15 @@ fn rename_account(app: AppHandle, state: State<AppState>, id: Uuid, name: String
 }
 
 #[tauri::command]
-fn remove_account(app: AppHandle, state: State<AppState>, id: Uuid) -> Result<(), String> {
+fn remove_account(app: AppHandle, state: State<AppState>, id: Uuid, confirmed: bool) -> Result<(), String> {
+    // Deleting an account permanently deletes its login data store.
+    // The UI must show an explicit confirmation naming the account and
+    // pass confirmed=true; an unconfirmed call is refused here too, so
+    // a stray click or IPC call cannot wipe a login (must-fix 1).
+    if !confirmed {
+        return Err("deletion not confirmed; refusing".into());
+    }
+    ensure_writable(&state)?;
     if let Some(w) = app.get_webview_window(&format!("account-{id}")) {
         let _ = w.close();
     }
@@ -95,6 +152,9 @@ fn remove_account(app: AppHandle, state: State<AppState>, id: Uuid) -> Result<()
 
 #[tauri::command]
 fn switch_account(app: AppHandle, state: State<AppState>, id: Uuid) -> Result<(), String> {
+    ensure_writable(&state)?;
+    #[cfg(target_os = "macos")]
+    ensure_isolation_supported()?;
     // Single live account webview (DESIGN 2.1).
     if let Some(prev) = *state.current.lock().unwrap() {
         if prev != id {
@@ -130,6 +190,7 @@ fn switch_account(app: AppHandle, state: State<AppState>, id: Uuid) -> Result<()
 
 #[tauri::command]
 async fn refresh_quota(app: AppHandle, state: State<'_, AppState>, id: Uuid) -> Result<(), String> {
+    ensure_writable(&state)?;
     let label = format!("account-{id}");
     let window = app.get_webview_window(&label)
         .ok_or("open the account first, then refresh quota")?;
@@ -186,9 +247,14 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let _ = std::fs::create_dir_all(&dir);
+            let (accounts, load_error) = match storage::load(&dir) {
+                Ok(a) => (a, None),
+                Err(e) => (Vec::new(), Some(e)),
+            };
             app.manage(AppState {
-                accounts: Mutex::new(storage::load(&dir)),
+                accounts: Mutex::new(accounts),
                 current: Mutex::new(None),
+                load_error: Mutex::new(load_error),
             });
             Ok(())
         })
@@ -198,4 +264,19 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::macos_version_supported;
+    #[test]
+    fn macos_gate() {
+        assert!(!macos_version_supported("13.6.1"));
+        assert!(!macos_version_supported("10.15.7"));
+        assert!(macos_version_supported("14.0"));
+        assert!(macos_version_supported("15.2
+"));
+        assert!(!macos_version_supported(""));
+        assert!(!macos_version_supported("unknown"));
+    }
 }

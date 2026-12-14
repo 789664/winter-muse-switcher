@@ -49,7 +49,8 @@ winter-muse-switcher 是「抽核心、砍高危」的精簡版：
   同時只活一個帳號視窗，避免串號。
 - **額度顯示**：用帳號自己的 cookie 向 muse.ai 唯讀查詢用量百分比、
   重置時間與方案；讀不到就降級顯示，不影響切換。
-- **帳號管理**：新增、改名、刪除（刪除時清理 profile 資料區並驗證）。
+- **帳號管理**：新增、改名、刪除。刪除前有明確確認對話框（後端也拒絕未確認的刪除）；
+  刪除時清理 profile 資料區並驗證（macOS 資料區移除尚待實機確認，見已知限制）。
 - **導航白名單**：帳號視窗只允許列舉的 https host（muse.ai 與登入流程
   需要的 Google/Apple/Meta 網域），無萬用子域。
 
@@ -69,7 +70,8 @@ Roadmap（規格已定、尚未實作，見 [SPEC-ADDENDUM-20261213.md](SPEC-ADD
 
 - **不存憑證**：儲存檔只有 UUID、顯示名、額度快取（權限 600、原子寫入）。
   Cookie 只存在 OS 保護的 WebView 資料區與記憶體，不落地副本、不外送。
-- **Cookie 邊界**：額度查詢只送 muse.ai 本域、Secure、未過期的 cookie；
+- **Cookie 邊界**：額度查詢只送 muse.ai 本域、Secure 的 cookie
+  （不另外檢查 cookie 過期時間，過期 cookie 由 muse.ai 回應處理）；
   顯式 `no_proxy`（環境 proxy 看不到 cookie）；禁止重導向，
   跨 host 不帶 cookie；cookie 值做 CRLF/header injection 清洗。
 - **Popup 一律拒絕**：v1 無法把 popup 綁到帳號資料區，綁不了就 Deny，
@@ -83,6 +85,11 @@ Roadmap（規格已定、尚未實作，見 [SPEC-ADDENDUM-20261213.md](SPEC-ADD
   解析有深度與節點上限。
 - **外部連結**：只允許 http/https scheme 開系統瀏覽器，拒 `file:` 與
   自訂 protocol；Windows 走 ShellExecuteW，不經 shell。
+- **macOS 版本閘門**：資料區隔離需要 macOS 14+；低於 14 時開啟帳號會被
+  明確阻擋並報錯，不會靜默退化成共享資料區。
+- **儲存檔損壞不靜默清空**：`storage.json` 損壞時保留原檔、另存
+  `storage.json.corrupt-<時間戳>` 備份、明確報錯，且在修復前拒絕一切
+  帳號變更，避免覆寫掉損壞檔、遺失帳號清單。
 - **誠實 UA**：`winter-muse-switcher/0.1`，不偽裝瀏覽器。
 - **CI 安全檢查**：GitHub Actions 跑三平台建置、單元測試、
   `cargo audit` 與 `npm audit`。
@@ -142,6 +149,7 @@ CI 在每次 push 跑 Windows/macOS/Ubuntu 建置與 audit，狀態見上方徽�
   雜湊只能證明檔案與 CI 產物相同，不能證明產物本身安全，
   重要帳號仍勿登入。
 - **Linux**：可建置，但帳號隔離走 data directory，實機行為未驗證。
+- **macOS 13 以下**：不支援帳號隔離，開啟帳號會被阻擋（見安全設計）。
 
 ## 授權與致謝 / License & credits
 

@@ -34,14 +34,39 @@ pub fn validate_name(name: &str) -> Result<String, String> {
     Ok(n.to_string())
 }
 
-pub fn load(dir: &Path) -> Vec<Account> {
-    let raw = match std::fs::read_to_string(dir.join("storage.json")) {
+/// Load the account list.
+///
+/// A missing file is a fresh install (empty list). A file that exists but
+/// cannot be read or parsed is NEVER silently treated as an empty list:
+/// the original is preserved in place, a timestamped backup copy is made,
+/// and an error is returned so the caller can surface it and block any
+/// save that would overwrite the corrupt file (Maomao audit 2026-12-14,
+/// must-fix 3). Strict UUID parse via serde: a tampered "../" id fails
+/// deserialization and the whole file is rejected, never trusted.
+pub fn load(dir: &Path) -> Result<Vec<Account>, String> {
+    let path = dir.join("storage.json");
+    let raw = match std::fs::read_to_string(&path) {
         Ok(r) => r,
-        Err(_) => return Vec::new(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("storage.json exists but cannot be read: {e}")),
     };
-    // Strict UUID parse via serde: a tampered "../" id fails deserialization
-    // of that entry's Uuid field and the whole file is rejected, never trusted.
-    serde_json::from_str::<Vec<Account>>(&raw).unwrap_or_default()
+    match serde_json::from_str::<Vec<Account>>(&raw) {
+        Ok(accounts) => Ok(accounts),
+        Err(e) => {
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let backup = dir.join(format!("storage.json.corrupt-{ts}"));
+            let backup_note = match std::fs::copy(&path, &backup) {
+                Ok(_) => format!("original preserved and backed up to {}", backup.display()),
+                Err(be) => format!("original preserved in place; backup copy failed: {be}"),
+            };
+            Err(format!(
+                "storage.json is corrupt and was NOT loaded or overwritten ({backup_note}): {e}"
+            ))
+        }
+    }
 }
 
 pub fn save(dir: &Path, accounts: &[Account]) -> Result<(), String> {
@@ -95,6 +120,38 @@ mod tests {
     fn tampered_uuid_rejected() {
         let bad = r#"[{"id":"../../etc","name":"x","quota":null,"quota_at":null}]"#;
         assert!(serde_json::from_str::<Vec<Account>>(bad).is_err());
+    }
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "winter-switcher-test-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+    #[test]
+    fn missing_file_is_empty_list() {
+        let dir = temp_dir("missing");
+        assert_eq!(load(&dir).unwrap().len(), 0);
+    }
+    #[test]
+    fn corrupt_file_errors_and_is_preserved() {
+        let dir = temp_dir("corrupt");
+        std::fs::write(dir.join("storage.json"), "{not json").unwrap();
+        let err = load(&dir).unwrap_err();
+        assert!(err.contains("corrupt"), "{err}");
+        // Original untouched, backup copy made; never silently emptied.
+        assert_eq!(
+            std::fs::read_to_string(dir.join("storage.json")).unwrap(),
+            "{not json"
+        );
+        let backups: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with("storage.json.corrupt-"))
+            .collect();
+        assert_eq!(backups.len(), 1);
     }
     #[test]
     fn name_limits() {

@@ -68,7 +68,8 @@ Roadmap（規格已定、尚未實作，見 [SPEC-ADDENDUM-20261213.md](SPEC-ADD
 
 威脅模型與完整邊界見 DESIGN.md §5。重點：
 
-- **不存憑證**：儲存檔只有 UUID、顯示名、額度快取（權限 600、原子寫入）。
+- **不存憑證**：儲存檔只有 UUID、顯示名、額度快取（Unix 權限 600、原子寫入；
+  Windows 依使用者目錄預設 ACL）。
   Cookie 只存在 OS 保護的 WebView 資料區與記憶體，不落地副本、不外送。
 - **Cookie 邊界**：額度查詢只送 muse.ai 本域、Secure 的 cookie
   （不另外檢查 cookie 過期時間，過期 cookie 由 muse.ai 回應處理）；
@@ -115,7 +116,9 @@ npx tauri build      # 打包桌面程式（未簽章）
 npx tauri dev
 ```
 
-CI 在每次 push 跑 Windows/macOS/Ubuntu 建置與 audit，狀態見上方徽章。
+CI 在每次 push 跑 Windows/macOS/Ubuntu 的 `cargo test` + debug build 與 audit，
+狀態見上方徽章。CI 只驗 debug build，`tauri build` 打包（bundle/icon 路徑）
+未被 CI 驗證；CI 產物為 debug、未簽章。
 
 ## 使用 / Usage
 
@@ -148,6 +151,8 @@ CI 在每次 push 跑 Windows/macOS/Ubuntu 建置與 audit，狀態見上方徽�
   與該次 Actions run 頁面 artifact 顯示的 digest 比對一致再執行；
   雜湊只能證明檔案與 CI 產物相同，不能證明產物本身安全，
   重要帳號仍勿登入。
+- **Placeholder icon**：repo 圖示由 `build.rs` 在建置時生成純色 placeholder
+  （512x512），正式發布前須換成正式圖示，勿默默出貨純色圖示。
 - **Linux**：可建置，但帳號隔離走 data directory，實機行為未驗證。
 - **macOS 13 以下**：不支援帳號隔離，開啟帳號會被阻擋（見安全設計）。
 

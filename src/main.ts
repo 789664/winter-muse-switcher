@@ -3,7 +3,21 @@
 // All server- or user-supplied strings (display name, quota label) are
 // untrusted input rendered via textContent only — never innerHTML.
 // This window holds IPC commands, so an XSS here would reach them.
-import { invoke } from "@tauri-apps/api/core";
+// No bundler in this project: a bare "@tauri-apps/api/core" import would
+// survive tsc into dist/main.js and fail to resolve in the WebView,
+// killing the whole script (found on real Windows device, 2026-12-15).
+// Use the global Tauri API instead (withGlobalTauri in tauri.conf.json).
+declare global {
+  interface Window {
+    __TAURI__: {
+      core: {
+        invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T>;
+      };
+    };
+  }
+}
+const invoke = window.__TAURI__.core.invoke;
+export {};
 interface Quota { percent_used: number|null; resets_at: number|null; tier: string|null; label: string|null }
 interface Account { id: string; name: string; quota: Quota|null; quota_at: number|null }
 const list = document.getElementById("list")!;

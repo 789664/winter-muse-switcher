@@ -150,8 +150,12 @@ fn remove_account(app: AppHandle, state: State<AppState>, id: Uuid, confirmed: b
         .map_err(|e| format!("account removed but profile cleanup failed: {e}"))
 }
 
+// Async command: building a webview window inside a synchronous command
+// deadlocks on Windows (WebView2 known issue, per Tauri docs for
+// WebviewWindowBuilder) — the account window shell appears but stays
+// black. Async commands run on a separate thread, avoiding the deadlock.
 #[tauri::command]
-fn switch_account(app: AppHandle, state: State<AppState>, id: Uuid) -> Result<(), String> {
+async fn switch_account(app: AppHandle, state: State<'_, AppState>, id: Uuid) -> Result<(), String> {
     ensure_writable(&state)?;
     #[cfg(target_os = "macos")]
     ensure_isolation_supported()?;
